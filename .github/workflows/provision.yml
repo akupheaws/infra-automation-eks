@@ -1,0 +1,54 @@
+name: Provision EKS
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply the plan to create or update the stack
+        type: boolean
+        default: false
+      kubernetes_version:
+        description: Optional major.minor for staged upgrades (blank selects the latest EKS version)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: infra-automation-eks
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_aws_region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      TF_VAR_cluster_admin_arn: ${{ vars.EKS_ADMIN_ARN }}
+      TF_VAR_public_access_cidrs: ${{ vars.EKS_PUBLIC_ACCESS_CIDRS || '[]' }}
+      TF_VAR_k8s_version: ${{ inputs.kubernetes_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-terraform
+        with:
+          role-arn: ${{ vars.AWS_ROLE_ARN }}
+          state-bucket: ${{ vars.TF_STATE_BUCKET }}
+          aws-region: ${{ env.TF_VAR_aws_region }}
+
+      - name: Plan provisioning
+        run: terraform plan -input=false -no-color -lock-timeout=5m -out="$RUNNER_TEMP/provision.tfplan"
+
+      - name: Check for cluster replacement or invalid version jumps
+        shell: bash
+        run: terraform show -json "$RUNNER_TEMP/provision.tfplan" | jq -e -f .github/check-eks-plan.jq
+
+      - name: Apply the saved plan
+        if: inputs.apply
+        run: terraform apply -input=false -no-color -lock-timeout=5m "$RUNNER_TEMP/provision.tfplan"

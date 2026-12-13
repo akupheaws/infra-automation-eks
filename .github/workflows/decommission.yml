@@ -1,0 +1,55 @@
+name: Decommission EKS
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type PLAN to preview or DESTROY to delete the entire EKS stack and VPC
+        type: string
+        required: true
+        default: PLAN
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: infra-automation-eks
+  cancel-in-progress: false
+
+jobs:
+  decommission:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_aws_region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      TF_VAR_cluster_admin_arn: ${{ vars.EKS_ADMIN_ARN }}
+      TF_VAR_public_access_cidrs: ${{ vars.EKS_PUBLIC_ACCESS_CIDRS || '[]' }}
+    steps:
+      - name: Check confirmation
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          if [[ "$CONFIRMATION" != PLAN && "$CONFIRMATION" != DESTROY ]]; then
+            echo "::error::Enter exactly PLAN or DESTROY."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-terraform
+        with:
+          role-arn: ${{ vars.AWS_ROLE_ARN }}
+          state-bucket: ${{ vars.TF_STATE_BUCKET }}
+          aws-region: ${{ env.TF_VAR_aws_region }}
+
+      - name: Plan decommissioning
+        run: terraform plan -destroy -input=false -no-color -lock-timeout=5m -out="$RUNNER_TEMP/destroy.tfplan"
+
+      - name: Apply the saved destroy plan
+        if: inputs.confirmation == 'DESTROY'
+        run: terraform apply -input=false -no-color -lock-timeout=5m "$RUNNER_TEMP/destroy.tfplan"

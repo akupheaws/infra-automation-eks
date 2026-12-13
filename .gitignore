@@ -1,0 +1,9 @@
+*.tfvars
+*.tfvars.json
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfplan
+*.tflock
+crash*.log
+temp*

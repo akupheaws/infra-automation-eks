@@ -1,0 +1,46 @@
+name: Set up Terraform for EKS
+description: Authenticate with GitHub OIDC and initialize the shared S3 backend.
+inputs:
+  role-arn:
+    description: AWS IAM role trusted by this repository
+    required: true
+  state-bucket:
+    description: S3 bucket holding the EKS state
+    required: true
+  aws-region:
+    description: AWS region for both EKS and S3
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check repository settings
+      shell: bash
+      env:
+        ROLE_ARN: ${{ inputs.role-arn }}
+        STATE_BUCKET: ${{ inputs.state-bucket }}
+      run: |
+        : "${ROLE_ARN:?Set the AWS_ROLE_ARN repository variable}"
+        : "${STATE_BUCKET:?Set the TF_STATE_BUCKET repository variable}"
+
+    - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: 1.15.8
+        terraform_wrapper: false
+
+    - name: Assume the deployment role via OIDC
+      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ inputs.aws-region }}
+        role-session-name: eks-${{ github.run_id }}-${{ github.run_attempt }}
+
+    - name: Initialize and validate Terraform
+      shell: bash
+      env:
+        STATE_BUCKET: ${{ inputs.state-bucket }}
+      run: |
+        terraform init -input=false -lockfile=readonly \
+          -backend-config="bucket=$STATE_BUCKET" \
+          -backend-config="region=$AWS_REGION"
+        terraform validate -no-color
