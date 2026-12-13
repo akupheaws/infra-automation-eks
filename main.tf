@@ -1,3 +1,8 @@
+locals {
+  # Identifies every resource that belongs to this stack.
+  tags = merge(var.tags, { Stack = var.name })
+}
+
 module "network" {
   source = "./modules/network"
 
@@ -5,7 +10,7 @@ module "network" {
   vpc_cidr_block             = var.vpc_cidr_block
   private_subnet_cidr_blocks = var.private_subnet_cidr_blocks
   public_subnet_cidr_blocks  = var.public_subnet_cidr_blocks
-  tags                       = var.tags
+  tags                       = local.tags
 }
 
 module "cluster" {
@@ -17,7 +22,7 @@ module "cluster" {
   k8s_version         = var.k8s_version
   cluster_admin_arn   = var.cluster_admin_arn
   public_access_cidrs = var.public_access_cidrs
-  tags                = var.tags
+  tags                = local.tags
 
   node_group = {
     instance_types = ["t3.micro"]

@@ -15,72 +15,41 @@ The default group starts with four `t3.micro` nodes. The EKS control plane, inst
 
 ## One-time setup
 
-1. Protect `main` and restrict who can change workflows and start runs. If deploying from a fork, replace the repository name below with your own.
-2. Use an AWS profile or SSO session in the target account and Terraform 1.10 or newer. The workflows use Terraform 1.15.8.
-3. Identify the GitHub OIDC repository subject. For a new GitHub.com repository, use the owner and repository **with IDs**. With the GitHub CLI signed in, run the following from the repository root.
+1. Protect `main` and restrict who can change workflows and start runs. Every workflow run on `main` gets administrator access to the AWS account.
+2. Create the GitHub OIDC role in IAM. **Identity providers → token.actions.githubusercontent.com → Assign role**, with audience `sts.amazonaws.com` and this repository's `main` branch. The workflows expect the role to be named `eks-cluster-role`. It needs permissions for everything in both modules; this setup uses `AdministratorAccess`.
+3. Create the S3 state bucket `eks-cluster-akuphe-bucket` in `us-east-1` with **versioning enabled** and **all public access blocked**. Versioning lets you recover an earlier state file. The name and region are set in the `backend "s3"` block in [providers.tf](providers.tf).
+4. Add the GitHub Actions secret and variables below.
 
-```bash
-repo=akupheaws/infra-automation-eks
-gh api "repos/$repo" --jq '"\(.owner.login)@\(.owner.id)/\(.name)@\(.id)"'
-```
+### GitHub Actions secrets and variables
 
-Older repositories may use `OWNER/REPOSITORY` without IDs. Check the [GitHub OIDC subject format](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims). The bootstrap role trusts the exact subject `repo:<github_repository>:ref:refs/heads/main` and audience `sts.amazonaws.com`.
+No AWS access keys are needed. The workflows exchange a GitHub OIDC token for temporary credentials for `eks-cluster-role`.
 
-### Create or reuse the AWS prerequisites
+| Name | Kind | Value |
+| --- | --- | --- |
+| `AWS_ACCOUNT_ID` | Secret | Required. 12-digit account ID, used to build the `eks-cluster-role` ARN. |
+| `AWS_REGION` | Variable | Region of the cluster. Defaults to `us-east-1`, which is also the bucket's region. |
+| `EKS_ADMIN_ARN` | Variable | Recommended. IAM role or user ARN for cluster administration. If omitted, only `eks-cluster-role` gets cluster access. |
+| `EKS_PUBLIC_ACCESS_CIDRS` | Variable | Optional JSON array of trusted IPv4 CIDRs, e.g. `["203.0.113.10/32"]`. The API defaults to private access only. |
 
-Skip the [bootstrap](bootstrap) if you already have a suitable role and a dedicated, private, versioned state bucket in the deployment region. The role needs the [GitHub OIDC trust relationship](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws) and [S3 state and lock permissions](https://developer.hashicorp.com/terraform/language/backend/s3#permissions-required) for `infra-automation-eks/terraform.tfstate` and its `.tflock` object.
-
-Otherwise, create `bootstrap/terraform.tfvars` using your actual repository identifier and **an existing managed IAM policy** for deployment.
-
-```hcl
-github_repository      = "OWNER@123456/REPOSITORY@987654"
-deployment_policy_arn  = "arn:aws:iam::123456789012:policy/EKSDeployment"
-aws_region             = "us-east-1"
-create_github_provider = true
-```
-
-Set `create_github_provider = false` if IAM already has the `token.actions.githubusercontent.com` provider. The bootstrap creates the role, attaches the supplied policy, and grants access to the encrypted, versioned state bucket. Keep the separate local `bootstrap/terraform.tfstate` secure and backed up.
-
-The deployment policy must cover creation, reads, updates, tagging and deletion for the resources in both modules. Scope it to this deployment. It needs EKS clusters, managed nodes, add-ons, access entries and `eks:DescribeClusterVersions`, EC2 networking and launch templates, CloudWatch log groups, KMS keys and aliases, and SSM reads for EKS AMI versions. Include IAM management for the cluster and node roles, policy attachments, cluster encryption policy and the cluster's service account OIDC provider. Limit `iam:PassRole` to the workload roles. A new account may also need permission to create EKS service-linked roles.
-
-```bash
-terraform -chdir=bootstrap init
-terraform -chdir=bootstrap apply
-
-gh variable set AWS_ROLE_ARN    --repo "$repo" --body "$(terraform -chdir=bootstrap output -raw aws_role_arn)"
-gh variable set TF_STATE_BUCKET --repo "$repo" --body "$(terraform -chdir=bootstrap output -raw tf_state_bucket)"
-gh variable set AWS_REGION      --repo "$repo" --body "$(terraform -chdir=bootstrap output -raw aws_region)"
-```
-
-### GitHub Actions variables
-
-You can also set these under **Settings → Secrets and variables → Actions → Variables**. No long-lived AWS keys are needed.
-
-| Repository variable | Value |
-| --- | --- |
-| `AWS_ROLE_ARN` | Required. IAM role assumed through GitHub OIDC. |
-| `TF_STATE_BUCKET` | Required. Bucket name without `s3://`. Keep it fixed for the life of the stack. |
-| `AWS_REGION` | Region of the bucket and cluster. Defaults to `us-east-1`. |
-| `EKS_ADMIN_ARN` | Recommended. Existing IAM role or user ARN for cluster administration. If omitted, only the Terraform caller gets the initial admin entry, normally the GitHub role. |
-| `EKS_PUBLIC_ACCESS_CIDRS` | Optional JSON array of trusted IPv4 CIDRs, e.g. `["203.0.113.10/32"]`. Replace the example with your actual egress IP. The API defaults to private access only. |
+If the workflows fail at **Assume the AWS role via OIDC**, compare the role's trust policy with the [GitHub OIDC subject](https://docs.github.com/en/actions/reference/security/oidc) your repository issues: `repo:OWNER/REPO:ref:refs/heads/main`, or the ID-based `repo:OWNER@ID/REPO@ID:ref:refs/heads/main` for newer repositories.
 
 ## Existing infrastructure
 
-**Before the first workflow run**, back up existing state and confirm the AWS account, original region, cluster name and subnet settings. Remove legacy credential variables from any local variable files. If this stack previously used local state, migrate it from the directory containing that state, using the same bucket and region as GitHub.
+**Before the first workflow run**, back up existing state and confirm the AWS account, original region, cluster name and subnet settings. Remove legacy credential variables from any local variable files. If this stack previously used local state, migrate it to the S3 backend from the directory containing that state.
 
 ```bash
-terraform init -migrate-state -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="region=$AWS_REGION"
+terraform init -migrate-state
 terraform state list
 ```
 
-Set those shell variables locally first. GitHub repository variables are only available to workflow runs. The root `moved` blocks map the former VPC and EKS modules into the new directories. Review the upstream [EKS v20](https://github.com/terraform-aws-modules/terraform-aws-eks/blob/master/docs/UPGRADE-20.0.md) and [v21](https://github.com/terraform-aws-modules/terraform-aws-eks/blob/master/docs/UPGRADE-21.0.md) migration guides and inspect the plan for resource replacements, access changes and subnet changes. The old configuration specified 1.27. Check the actual running version before choosing an upgrade step.
+The root `moved` blocks map the former VPC and EKS modules into the new directories. Review the upstream [EKS v20](https://github.com/terraform-aws-modules/terraform-aws-eks/blob/master/docs/UPGRADE-20.0.md) and [v21](https://github.com/terraform-aws-modules/terraform-aws-eks/blob/master/docs/UPGRADE-21.0.md) migration guides and inspect the plan for resource replacements, access changes and subnet changes. The old configuration specified 1.27. Check the actual running version before choosing an upgrade step.
 
 ## Run the workflows
 
 Open **Actions**, choose the workflow, and select **Run workflow** on `main`. Both use the same S3 state, native S3 locking and a shared concurrency group. Each run creates a fresh plan. An approved run applies its own saved plan.
 
 * [**Provision EKS**](.github/workflows/provision.yml) — Leave **Apply** unchecked for a preview. Review the plan and rerun with **Apply** checked. Leave `kubernetes_version` blank for the newest available version. For [upgrades spanning several minors](https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html), supply each intermediate version in turn, e.g. `1.36` before `1.37` from `1.35`. Provisioning rejects cluster replacement, downgrades and skipped minors.
-* [**Decommission EKS**](.github/workflows/decommission.yml) — Back up workload data and remove Kubernetes-managed load balancers and other external resources first. Use `PLAN` to inspect the destroy plan. Rerun with exactly `DESTROY` to delete all resources managed by the root state, including the VPC. The separate OIDC role and state bucket remain available.
+* [**Decommission EKS**](.github/workflows/decommission.yml) — Back up workload data and remove Kubernetes-managed load balancers and other external resources first. Use `PLAN` to inspect the destroy plan. Rerun with exactly `DESTROY` to delete all resources managed by the root state, including the VPC. The OIDC role and state bucket remain.
 
 For kubectl, use the configured administrator identity with `eks:DescribeCluster` and network access to the endpoint. Run the `configure_kubectl` command printed by Terraform, then `kubectl get nodes`. GitHub-hosted runners manage the stack through AWS APIs and do not need access to the private Kubernetes endpoint.
 
@@ -93,8 +62,5 @@ terraform fmt -check -recursive
 terraform init -backend=false -lockfile=readonly
 terraform validate
 terraform test
-terraform -chdir=bootstrap init -backend=false -lockfile=readonly
-terraform -chdir=bootstrap validate
-terraform -chdir=bootstrap test
 actionlint
 ```

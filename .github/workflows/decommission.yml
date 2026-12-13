@@ -43,8 +43,7 @@ jobs:
 
       - uses: ./.github/actions/setup-terraform
         with:
-          role-arn: ${{ vars.AWS_ROLE_ARN }}
-          state-bucket: ${{ vars.TF_STATE_BUCKET }}
+          role-arn: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/eks-cluster-role
           aws-region: ${{ env.TF_VAR_aws_region }}
 
       - name: Plan decommissioning

@@ -32,6 +32,11 @@ module "eks" {
   vpc_id     = var.vpc_id
   subnet_ids = var.subnet_ids
 
+  # The KMS key policy already lets the cluster role use the key, so no extra IAM policy is needed.
+  # Leave the security group that EKS creates untagged.
+  attach_encryption_policy           = false
+  create_primary_security_group_tags = false
+
   enable_cluster_creator_admin_permissions = var.cluster_admin_arn == ""
   access_entries = var.cluster_admin_arn == "" ? {} : {
     admin = {
@@ -56,6 +61,7 @@ module "eks" {
 
   eks_managed_node_groups = {
     initial = {
+      iam_role_name      = "${var.name}-nodes"
       kubernetes_version = local.kubernetes_version
       ami_type           = "AL2023_x86_64_STANDARD"
       instance_types     = var.node_group.instance_types
