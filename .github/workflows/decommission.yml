@@ -1,13 +1,17 @@
 name: Decommission EKS
+run-name: Decommission EKS (${{ inputs.confirmation }})
 
 on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: Type PLAN to preview or DESTROY to delete the entire EKS stack and VPC
-        type: string
+        description: PLAN only previews and deletes nothing. DESTROY deletes the entire EKS stack and VPC
+        type: choice
         required: true
         default: PLAN
+        options:
+          - PLAN
+          - DESTROY
 
 permissions:
   contents: read
@@ -49,6 +53,17 @@ jobs:
       - name: Plan decommissioning
         run: terraform plan -destroy -input=false -no-color -lock-timeout=5m -out="$RUNNER_TEMP/destroy.tfplan"
 
+      - name: Report that nothing was deleted
+        if: inputs.confirmation == 'PLAN'
+        run: |
+          message="Preview only. Nothing was deleted and the EKS cluster is still running. Start a new run and choose DESTROY to delete it."
+          echo "::warning title=Preview only::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Apply the saved destroy plan
         if: inputs.confirmation == 'DESTROY'
         run: terraform apply -input=false -no-color -lock-timeout=5m "$RUNNER_TEMP/destroy.tfplan"
+
+      - name: Report that the stack was deleted
+        if: inputs.confirmation == 'DESTROY'
+        run: echo "Terraform deleted the EKS cluster, its nodes and the VPC." >> "$GITHUB_STEP_SUMMARY"
