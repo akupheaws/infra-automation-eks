@@ -48,6 +48,8 @@ The root `moved` blocks map the former VPC and EKS modules into the new director
 
 Open **Actions**, choose the workflow, and select **Run workflow** on `main`. Both use the same S3 state, native S3 locking and a shared concurrency group. Each run creates a fresh plan. An approved run applies its own saved plan.
 
+**Important:** A preview run's plan is not reused. A later run with `Apply` checked or `DESTROY` selected creates a new plan and applies it in that same run without another approval step. Changes to state, inputs, or AWS resources between runs can change the plan. Confirm the account, region, inputs, and intended resources before starting the changing run.
+
 * [**Provision EKS**](.github/workflows/provision.yml) — Leave **Apply** unchecked for a preview. Review the plan and rerun with **Apply** checked. Leave `kubernetes_version` blank for the newest available version. For [upgrades spanning several minors](https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html), supply each intermediate version in turn, e.g. `1.36` before `1.37` from `1.35`. Provisioning rejects cluster replacement, downgrades and skipped minors.
 * [**Decommission EKS**](.github/workflows/decommission.yml) — Back up workload data and remove Kubernetes-managed load balancers and other external resources first. Choose `PLAN` to inspect the destroy plan; it deletes nothing. Start a new run and choose `DESTROY` to delete all resources managed by the root state, including the VPC. The OIDC role and state bucket remain.
 
