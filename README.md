@@ -66,3 +66,12 @@ terraform validate
 terraform test
 actionlint
 ```
+
+## Operator guides
+
+These guides expand on the workflow and lifecycle notes above:
+
+- [Workflow run modes](docs/workflow-run-modes.md): previews, changing runs, and their fresh plans.
+- [Private API access](docs/private-api-access.md): prerequisites for reaching the Kubernetes endpoint.
+- [EKS upgrades](docs/eks-upgrade-runbook.md): planning sequential minor-version upgrades.
+- [Decommission checklist](docs/decommission-checklist.md): workload and external-resource checks before removal.
